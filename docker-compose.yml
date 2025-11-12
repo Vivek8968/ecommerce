@@ -1,0 +1,131 @@
+version: '3.8'
+
+services:
+  # Elasticsearch service
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: smart-search-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.enrollment.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    networks:
+      - smart-search-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Redis service
+  redis:
+    image: redis:7.2-alpine
+    container_name: smart-search-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - smart-search-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # PostgreSQL service (optional - for production data)
+  postgres:
+    image: postgres:16-alpine
+    container_name: smart-search-postgres
+    environment:
+      POSTGRES_DB: smartsearch
+      POSTGRES_USER: smartsearch
+      POSTGRES_PASSWORD: smartsearch123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - smart-search-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartsearch"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Smart Search Application
+  smart-search-app:
+    build: .
+    container_name: smart-search-app
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/smartsearch
+      - SPRING_DATASOURCE_USERNAME=smartsearch
+      - SPRING_DATASOURCE_PASSWORD=smartsearch123
+      - SPRING_DATA_ELASTICSEARCH_URIS=http://elasticsearch:9200
+      - SPRING_DATA_REDIS_HOST=redis
+      - SPRING_DATA_REDIS_PORT=6379
+      - JAVA_OPTS=-Xms512m -Xmx1024m
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - smart-search-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # Kibana (optional - for Elasticsearch visualization)
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.0
+    container_name: smart-search-kibana
+    ports:
+      - "5601:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - xpack.security.enabled=false
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - smart-search-network
+    profiles:
+      - monitoring
+
+  # Redis Insight (optional - for Redis visualization)
+  redis-insight:
+    image: redislabs/redisinsight:latest
+    container_name: smart-search-redis-insight
+    ports:
+      - "8001:8001"
+    networks:
+      - smart-search-network
+    profiles:
+      - monitoring
+
+volumes:
+  elasticsearch_data:
+    driver: local
+  redis_data:
+    driver: local
+  postgres_data:
+    driver: local
+
+networks:
+  smart-search-network:
+    driver: bridge
